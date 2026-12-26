@@ -1,0 +1,45 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CloudWise</title>
+<style>
+body{font:16px/1.5 system-ui,sans-serif;max-width:900px;margin:auto;padding:16px;background:#f5f8fc;color:#14233b}
+a{color:#1c4e8f}nav a{margin-right:16px}input,select,textarea,button{font:inherit;padding:6px;box-sizing:border-box}
+textarea{width:100%}label{display:inline-block;margin:0 12px 8px 0}button{background:#1c4e8f;color:#fff;border:0;border-radius:4px;cursor:pointer}
+table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #cbd8ea;padding:6px;text-align:right}td:first-child,th:first-child{text-align:left}
+.scroll{overflow-x:auto}svg{width:100%}.err{color:#a51d1d}.cols{display:flex;gap:24px;flex-wrap:wrap}.cols>div{flex:1;min-width:280px}
+@media print{nav,form,button{display:none}}
+</style>
+<h1>CloudWise</h1><nav><a href="/">Advisor</a><a href="/compare">Compare</a><a href="/rules">How we decide</a></nav><main id="m"></main>
+<script>
+const T={'College ERP':[5,3,2,2,3,8,20,60,180,350,420,400,300,320,380,340,250,150,100,90,80,50,20,10],
+'Food delivery':[40,20,10,8,8,15,40,90,150,160,220,500,750,600,300,220,250,380,600,850,800,550,250,100]};
+const $=s=>document.querySelector(s),R=n=>'₹'+Math.round(n).toLocaleString('en-IN');
+async function api(u,body){const r=await fetch(u,body&&{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const j=await r.json().catch(()=>({error:'Server error'}));if(!r.ok)throw Error(j.error);return j}
+function chart(e){const max=e.peak,y=v=>150-v/max*140;
+return `<svg viewBox="0 0 480 170" role="img" aria-label="Instances per hour">${e.needed.map((n,h)=>`<rect x="${h*20+2}" y="${y(e.running[h])}" width="16" height="${150-y(e.running[h])}" fill="#1c4e8f"/>${e.running[h]<n?`<rect x="${h*20+2}" y="${y(n)}" width="16" height="${y(e.running[h])-y(n)}" fill="#d33"/>`:''}<text x="${h*20+10}" y="163" font-size="8" text-anchor="middle">${h}</text>`).join('')}<line x1="0" x2="480" y1="10" y2="10" stroke="#e58a00" stroke-dasharray="4"/></svg>
+<p>Blue: running. Red: shortfall. Dashed line: fixed provisioning for peak (${max}).<br>Over-provisioning waste with fixed: <b>${e.wastePct}%</b>. Saved by scaling: <b>${R(e.saved)}/month</b>.<br>SLA breach hours: <b>${e.breaches.map(h=>h+':00').join(', ')||'none'}</b></p>`}
+function breakEven(b){const M=Math.min(120,Math.max(36,(b.month||0)+6)),top=Math.max(b.cloudMonthly*M,b.upfront+b.onPremMonthly*M)||1,p=v=>150-v/top*140;
+return `<h3>Break-even</h3><svg viewBox="0 0 480 160"><path d="M0 150L480 ${p(b.cloudMonthly*M)}" stroke="#1c4e8f" fill="none"/><path d="M0 ${p(b.upfront)}L480 ${p(b.upfront+b.onPremMonthly*M)}" stroke="#e58a00" fill="none"/></svg><p>Months 0 to ${M}. Blue: cloud. Orange: on-premise. ${b.month?`On-premise is cheaper from month <b>${b.month}</b>.`:'On-premise never becomes cheaper.'}</p>`}
+function report(r){return `<h2>${r.service} on ${r.deployment} cloud</h2><ul>${r.reasons.map(x=>`<li>${x}</li>`).join('')}</ul>
+<h3>Monthly cost (30 days)</h3><div class="scroll"><table><tr><th>Option<th>Compute<th>Storage<th>Transfer<th>Total${Object.entries(r.costs).map(([k,c])=>`<tr><td>${k}<td>${R(c.compute)}<td>${R(c.storage)}<td>${R(c.transfer)}<td><b>${R(c.total)}</b>`).join('')}</table></div>
+<p>On-demand VM: ${r.vmSize}. Reserved: ${r.reservedPlan.count} × ${r.reservedPlan.size}. Mixed: ${r.mixedPlan.reserved} reserved ${r.mixedPlan.size} plus on-demand. On-premise servers: ${r.onPremServers}.</p>
+<h3>Elasticity: IaaS (${r.vmSize})</h3>${chart(r.elasticity.iaas)}<h3>Elasticity: PaaS</h3>${chart(r.elasticity.paas)}${breakEven(r.breakEven)}`}
+function form(w={users:500,storageGB:50,dataOutGB:100,traffic:T['College ERP']}){
+const n=(k,l)=>`<label>${l}<br><input id="${k}" type="number" min="0" value="${w[k]}" required></label>`,c=(k,l)=>`<label><input id="${k}" type="checkbox" ${w[k]?'checked':''}> ${l}</label>`;
+return `<form>${n('users','Users')}${n('storageGB','Storage (GB)')}${n('dataOutGB','Data out (GB/month)')}
+<p><label>Traffic template <select id="tpl"><option value="">Custom</option>${Object.keys(T).map(k=>`<option>${k}</option>`).join('')}</select></label>
+<label>24 hourly values (requests/second), comma separated<textarea id="traffic" rows="3" cols="60">${w.traffic.join(', ')}</textarea></label>
+<p>${c('osControl','Need OS-level control')}${c('onCampus','Data must stay on campus')}${c('shared','Shared with other colleges')}
+<p><button>Estimate and save</button> <span class="err" id="err"></span></form>`}
+async function main(){const m=$('#m'),path=location.pathname;
+try{
+if(path=='/rules'){m.innerHTML=`<h2>How we decide</h2><ul><li>OS control or on-campus data: IaaS.<li>Otherwise the cheaper of SaaS and PaaS.<li>On-campus data and peak needs more than one Large VM: Hybrid. Otherwise Private.<li>Else shared with other colleges: Community. Else Public.<li>Instances = ceiling(req/s ÷ (capacity × 70%)), minimum 1.<li>A new instance serves from the next hour; PaaS adds one per hour; scale-down is immediate. The day repeats.<li>A breach is an hour with fewer instances than needed at 70%.<li>Reserved covers the peak for 720 hours. Mixed tries every size and reserved count.<li>SaaS and on-premise include storage and transfer (our assumption).</ul>`;return}
+if(path=='/compare'){const q=new URLSearchParams(location.search);m.innerHTML=`<form><label>Scenario A link or ID <input name="a" required></label><label>Scenario B link or ID <input name="b" required></label><button>Compare</button></form><div class="cols" id="o"></div>`;
+if(q.get('a')){const id=k=>encodeURIComponent(q.get(k).trim().split('/').pop());const s=await Promise.all(['a','b'].map(k=>api('/api/scenarios?id='+id(k))));$('#o').innerHTML=s.map(x=>`<div>${report(x.result)}</div>`).join('')}return}
+const id=path.startsWith('/scenario/')&&path.split('/')[2],s=id&&await api('/api/scenarios?id='+encodeURIComponent(id));
+m.innerHTML=form(s?.workload)+(s?`<p>Share this link: <a href="${path}">${location.href}</a> <button onclick="print()">Save as PDF</button></p>${report(s.result)}`:'');
+$('#tpl').onchange=e=>{if(e.target.value)$('#traffic').value=T[e.target.value].join(', ')};
+$('form').onsubmit=async e=>{e.preventDefault();const v=k=>$('#'+k).valueAsNumber,c=k=>$('#'+k).checked;
+const w={users:v('users'),storageGB:v('storageGB'),dataOutGB:v('dataOutGB'),traffic:$('#traffic').value.split(',').map(x=>x.trim()?Number(x):NaN),osControl:c('osControl'),onCampus:c('onCampus'),shared:c('shared')};
+try{location.href='/scenario/'+(await api('/api/scenarios',w)).id}catch(x){$('#err').textContent=x.message}}
+}catch(x){m.innerHTML+=`<p class="err">${x.message}</p>`}}
+main();
+</script>
